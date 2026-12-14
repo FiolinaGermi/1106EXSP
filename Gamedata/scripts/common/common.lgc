@@ -1,0 +1,1733 @@
+//----------------------------------------------------------------------------
+//  @brief
+//        this file include common procedures
+//        
+
+//  @ingroup
+    
+//  (C) 2004    Sigma-Team
+//-----------------------------------------------------------------------------
+#ifndef CreateSprite
+    #include "gamedata\scripts\core\export.lgc"
+#endif
+
+#ifndef COMMON_DEFS_H
+    #include "gamedata\scripts\common\common_defs.lgc"
+#endif
+
+#ifndef COMMON_DEFS2_H
+    #include "gamedata\scripts\common\common_defs2.lgc"
+#endif
+
+#ifndef COMMON_MENU_H
+    #include "gamedata\scripts\common\common_menu.lgc"
+#endif
+
+#include "gamedata\scripts\common\common_table.lgc"
+
+#ifndef UTIL_MUSIC_H
+    #include "gamedata\scripts\util\util_music.lgc"
+#endif
+
+#ifndef UTIL_WEATHER_H
+    #include "gamedata\scripts\util\util_weather.lgc"
+#endif
+
+//
+
+#ifndef HERO_H
+    #include "gamedata\scripts\hero.lgc"
+#endif
+
+
+#ifndef UTIL_STATICMED_H
+    #include "gamedata\scripts\util\util_staticmed.lgc"
+#endif
+
+#ifndef COMMON_CHARSCREEN_H
+    #include "gamedata\scripts\common\common_charscreen.lgc"
+#endif
+
+#ifndef COMMON_INVENTORY_H
+    #include "gamedata\scripts\common\common_inventory.lgc"
+#endif
+
+#ifndef COMMON_RADAR_H
+    #include "gamedata\scripts\common\common_radar.lgc"
+#endif
+
+
+#ifndef UTIL_RADIOTALK_H
+    #include "gamedata\scripts\util\util_radiotalk.lgc"
+#endif
+
+#ifndef UTIL_INVULN_H
+    #include "gamedata\scripts\util\util_invuln.lgc"
+#endif
+
+
+#ifndef UTIL_BRIEFING_H
+    #include "gamedata\scripts\util\util_briefing.lgc"
+#endif
+
+//------------------------------------------------------------------------------------------
+#ifndef UTIL_HEROSPRITE_H
+    #include "gamedata\scripts\util\util_herosprite.lgc"
+#endif
+#ifndef UTIL_DAMAGEFRAME_H
+    #include "gamedata\scripts\util\util_damageframe.lgc"
+#endif
+#ifndef UTIL_VEHICLECONST_H
+    #include "gamedata\scripts\util\util_vehicleconst.lgc"
+#endif
+#ifndef UTIL_REDUCER_H
+    #include "gamedata\scripts\util\util_reducer.lgc"
+#endif
+
+#ifndef UTIL_RESPAWN_H
+    #include "gamedata\scripts\util\util_respawn.lgc"
+#endif
+
+#ifndef UTIL_REDEFINEKEYS_H
+    #include "gamedata\scripts\util\util_redefinekeys.lgc"
+#endif
+
+#ifndef UTIL_MONSTER_BAR_H
+    #include "gamedata\scripts\util\util_monster_bar.lgc"
+#endif
+
+#ifndef UTIL_DAMAGE_NUMBERS_H
+    #include "gamedata\scripts\util\util_damage_numbers.lgc"
+#endif
+
+
+#define MAX_SAVE              5
+
+
+static int StartEarthQuake=0,DelayEarthQuake;//время начала ?длительность землет?ск?
+static int DoorsIsOpen=1;       //двер?на уровне не работают если 0
+static int StartNextMap=0;      //время для начала отсчет?для загрузки следующе?карт?
+static string NextMapName;      //имя загружаемого файл?
+int        FlagmanChangeCoor = 0;
+
+static int ArrowHint=0;//стрелк?подсказк?куда идти
+static bool gbNoFade = false;
+
+//------------------------------------------------------------------------------------------
+EarthQuake(int delay)
+{
+	//Log2("EarthQuake - " + itoa(delay));
+    StartEarthQuake = GetTime();
+    DelayEarthQuake = delay;
+    SetEnvironment(ENV_EARTHQUAKE);
+}
+
+
+//------------------------------------------------------------------------------------------
+//爆炸震屏：Granade_rg6_v3(子弹 69) / Energy_ioncannon_v3(393) / Energy_ioncannon_v4(3430)
+//子弹精灵数量减少说明有弹药爆炸，触发一次轻微震动（不打断已有地震）
+//改用引擎自带的存活计数 GetVidData(VID_COUNT)，避免每帧 FirstSprite 全场景遍历造成掉帧
+static int g_iShakeBulletAlive = 0;
+static int g_Prev71 = 0;        // 追踪 71 子弹爆炸转换
+static int g_LastNukeTick = 0;  // zone 更新降频计时（必须文件级 static！LGC 不支持函数内 static）
+
+GrenadeShakeTact()
+{
+	int a3430 = GetVidData( 3430, VID_COUNT );
+	int a71 = GetVidData( 71, VID_COUNT );
+	int alive = GetVidData( 69, VID_COUNT ) + GetVidData( 393, VID_COUNT ) + a3430;
+
+	// 71 刚出现的那一帧：FirstSprite 遍历找坐标 → 存 pending（延迟 NUKE_ZONE_SPAWN_DELAY 后再 CreateSprite）
+	// 每发核弹只触发 1 次 FirstSprite 遍历，性能零影响
+	if( a71 > 0 && g_Prev71 == 0 && giNukePendingCnt < NUKE_ZONE_MAX )
+	{
+		int s = FirstSprite();
+		while( s )
+		{
+			if( GetVid( s ) == 71 )
+			{
+				giNukePendingX[giNukePendingCnt] = GetX( s );
+				giNukePendingY[giNukePendingCnt] = GetY( s );
+				giNukePendingZ[giNukePendingCnt] = GetZ( s );
+				giNukePendingTime[giNukePendingCnt] = GetTime();
+				giNukePendingCnt = giNukePendingCnt + 1;
+			}
+			s = NextSprite();
+		}
+	}
+	g_Prev71 = a71;
+
+	if( g_iShakeBulletAlive > 0 && alive < g_iShakeBulletAlive )
+	{
+		if( !StartEarthQuake )
+			EarthQuake( 50 );
+	}
+	g_iShakeBulletAlive = alive;
+}
+
+// ========== Energy_ioncannon_v4 持续伤害 zone 更新 ==========
+NukeZoneUpdateTact()
+{
+	// 0. 处理延迟创建 pending 数组
+	int pnow = GetTime();
+	int pi = 0;
+	while( pi < giNukePendingCnt )
+	{
+		if( pnow - giNukePendingTime[pi] >= NUKE_ZONE_SPAWN_DELAY )
+		{
+			int bx = giNukePendingX[pi];
+			int by = giNukePendingY[pi];
+			int bz = giNukePendingZ[pi];
+			int spr = CreateSprite( 471, bx, by, bz + 2, 0 );
+			if( spr && giNukeZoneCnt < NUKE_ZONE_MAX )
+			{
+				giNukeZoneSpr[giNukeZoneCnt] = spr;
+				giNukeZoneX[giNukeZoneCnt] = bx;
+				giNukeZoneY[giNukeZoneCnt] = by;
+				giNukeZoneStart[giNukeZoneCnt] = pnow;
+				giNukeZoneStartScale[giNukeZoneCnt] = Action( spr, ACT_GET_SCALE, 0 );
+				giNukeZoneLastDmg[giNukeZoneCnt] = 0;
+				giNukeZoneCnt = giNukeZoneCnt + 1;
+			}
+			// 从 pending 数组移除
+			giNukePendingCnt = giNukePendingCnt - 1;
+			int pj = pi;
+			while( pj < giNukePendingCnt )
+			{
+				giNukePendingX[pj] = giNukePendingX[pj + 1];
+				giNukePendingY[pj] = giNukePendingY[pj + 1];
+				giNukePendingZ[pj] = giNukePendingZ[pj + 1];
+				giNukePendingTime[pj] = giNukePendingTime[pj + 1];
+				pj = pj + 1;
+			}
+		}
+		else
+			pi = pi + 1;
+	}
+
+	if( giNukeZoneCnt <= 0 )
+	{
+		g_LastNukeTick = 0;
+		return;
+	}
+
+	int now = GetTime();
+
+	// ===== 每帧都跑：清理 + 渐隐（轻量，不用节流）=====
+	int i = 0;
+	while( i < giNukeZoneCnt )
+	{
+		bool bDestroy = false;
+		if( now - giNukeZoneStart[i] >= NUKE_ZONE_DURATION + NUKE_ZONE_FADEOUT || now < giNukeZoneStart[i] )
+			bDestroy = true;
+		if( !bDestroy && !giNukeZoneSpr[i] )
+			bDestroy = true;
+
+		if( bDestroy )
+		{
+			if( giNukeZoneSpr[i] )
+				Destroy( giNukeZoneSpr[i] );
+			giNukeZoneCnt = giNukeZoneCnt - 1;
+			int j = i;
+			while( j < giNukeZoneCnt )
+			{
+				giNukeZoneSpr[j] = giNukeZoneSpr[j + 1];
+				giNukeZoneX[j] = giNukeZoneX[j + 1];
+				giNukeZoneY[j] = giNukeZoneY[j + 1];
+				giNukeZoneStart[j] = giNukeZoneStart[j + 1];
+				giNukeZoneStartScale[j] = giNukeZoneStartScale[j + 1];
+				giNukeZoneLastDmg[j] = giNukeZoneLastDmg[j + 1];
+				j = j + 1;
+			}
+		}
+		else
+		{
+			// 伤害结束(DURATION)后再开始缩，FADEOUT秒缩到0
+			int zoneAge = now - giNukeZoneStart[i];
+			if( zoneAge >= NUKE_ZONE_DURATION )
+			{
+				int elapsed = zoneAge - NUKE_ZONE_DURATION;
+				int startSc = giNukeZoneStartScale[i];
+				int sc = startSc * ( NUKE_ZONE_FADEOUT - elapsed ) / NUKE_ZONE_FADEOUT;
+				if( sc < 0 ) sc = 0;
+				Action( giNukeZoneSpr[i], ACT_SET_SCALE, sc, sc, 1000 );
+			}
+			i = i + 1;
+		}
+	}
+
+	// ===== 下面是每秒才跑 1 次的：伤害检测（FirstSprite 重！）=====
+	if( giNukeZoneCnt <= 0 )
+	{
+		g_LastNukeTick = 0;
+		return;
+	}
+	if( g_LastNukeTick == 0 )
+		g_LastNukeTick = now;
+	if( now - g_LastNukeTick < NUKE_ZONE_DMG_INTERVAL && now > g_LastNukeTick )
+		return;
+	g_LastNukeTick = now;
+
+	// 2. 持续伤害：只检查 HP>0 + Army 排除自己和友军（之前 U_UNIT/Army 过滤有 bug！）
+	int heroArmy = Action( Flagman( -1 ), ACT_GET_ARMY );
+	int s = FirstSprite();
+	while( s )
+	{
+		int svid = GetVid( s );
+		if( svid > 0 && Action( s, ACT_GET_HP ) > 0 )
+		{
+			int army = Action( s, ACT_GET_ARMY );
+			if( army != heroArmy && army != 3 )
+			{
+				int mx = GetX( s );
+				int my = GetY( s );
+				for( i = 0; i < giNukeZoneCnt; i = i + 1 )
+				{
+					int zoneAge = now - giNukeZoneStart[i];
+					if( zoneAge >= NUKE_ZONE_DMG_DELAY && zoneAge < NUKE_ZONE_DURATION )
+					{
+						int dx = mx - giNukeZoneX[i];
+						int dy = my - giNukeZoneY[i];
+						if( dx * dx + dy * dy < NUKE_ZONE_RADIUS * NUKE_ZONE_RADIUS )
+						{
+							// 用 ACT_SET_HP 直接减血：绝对固定伤害，不走 ACT_DAMAGE 回调
+							// （不受玩家属性、怪物抗性、Freeze/Burn 等任何因素影响）
+							int newHp = Action( s, ACT_GET_HP ) - NUKE_ZONE_DMG;
+							if( newHp < 0 ) newHp = 0;
+							Action( s, ACT_SET_HP, newHp );
+						}
+					}
+				}
+			}
+		}
+		s = NextSprite();
+	}
+}
+
+#ifndef UTIL_BONUS_H
+  #include "gamedata\scripts\util\util_bonus.lgc"
+#endif
+
+//------------------------------------------------------------------------------------------
+#ifndef COMMON_LIGHT_H
+    #include "gamedata\scripts\common\common_light.lgc"
+#endif
+
+
+#ifndef UTIL_CAR_H
+    #include "gamedata\scripts\util\util_car.lgc"
+#endif
+
+#ifndef COMMONPERKS_H
+    #include "gamedata\scripts\common\common_perks.lgc"
+#endif
+
+#ifndef UTIL_SHOP_H
+    #include "gamedata\scripts\util\util_shop.lgc"
+#endif
+
+#ifndef UTILHELP_H
+    #include "gamedata\scripts\util\util_help.lgc"
+#endif
+
+#ifndef UTILEQUIP_H
+    #include "gamedata\scripts\util\util_equip.lgc"
+#endif
+
+
+#ifndef UTIL_HALL_OF_FAME_H
+    #include "gamedata\scripts\util\util_hall_of_fame.lgc"
+#endif
+
+
+//------------------------------------------------------------------------------------------
+FadeOnMapReload()
+{
+	int time = FADE_GAME_TIME;
+	if( GameState == GAME_LOOSE )
+		time = FADE_LOOSE_TIME;
+	Effect( EFF_FADE, 0, 0, time );
+}
+
+
+//------------------------------------------------------------------------------------------
+LoadNextMap( string name )
+{
+    if( name != "game" && name != "options" && name != "helpmenu" && name != "statistics2" )
+    {
+    	FadeOnMapReload();
+        gbNoFade = false;
+    }
+    else
+        gbNoFade = true;
+	//
+	if(name == "statistics2")
+	{
+		AddCurrentRecord();
+		name = "statistics";
+		gbGlobalWin = true;
+	}
+    //
+    NextMapName = name;
+    Log2("Loadmap "+NextMapName+". giCurLevCmpgn = "+itoa(giCurLevCmpgn)+". giCurLevSurv = "+itoa(giCurLevSurv) );
+    StartNextMap = GetTime();
+}
+
+
+//------------------------------------------------------------------------------------------
+LoadCurNextMap()
+{
+    MenuRelease();//zmnew 2005Apr28 - wit said do this to delete "loading" sprite
+//
+#ifndef NET_GAME_RUN
+    Load( NextMapName );
+#else
+	if(!gbNetLegalLoad)
+	{
+		//NetProperty(NET_GAME_END);		//*060619 - wit сказал закомментить
+		NetProperty(NET_DISCONNECT);
+		NetProperty(NET_NETWORK_OFF);
+        Load( NextMapName );
+	}
+	else
+	{
+	    NetProperty(NET_GAME_START, NextMapName);
+		Log2("NET_GAME_START " + NextMapName);
+	}
+#endif
+}
+
+
+//------------------------------------------------------------------------------------------
+CreateWinText()
+{
+	if(WinTextCreated && WinText1 && WinText2)
+		return;
+	//
+    int x = ScreenX() / 2;
+    int y = ScreenY() - MISSION_STATE_Y;
+    WinText1 = CreateText( 10, x, y,      0, GetString( "missions", "MissionCompleted" ), BEH_CENTER );
+    WinText2 = CreateText( 13, x, y + 20, 0, GetString( "menu", "AnyKeyForRebirth" ), BEH_CENTER );
+    WinTextCreated = true;
+}
+
+
+//------------------------------------------------------------------------------------------
+CreateLooseText()
+{
+    //int x = ScreenX() / 2;
+    //int y = ScreenY() - MISSION_STATE_Y;
+    //CreateText( 7, x, y,      0, GetString( "missions", "MissionFailed" ), BEH_CENTER );
+    //CreateText( 7, x, y + 20, 0, GetString( "missions", "AnyKeyForRestart" ), BEH_CENTER );
+	Pause(1);
+	SetScrollType( SCROLL_NONE );
+	if ( GlobalQuestFailed )
+		ShowMessageDlg(0, "Confirm_MssnFail2", "Confirm_MssnFail", "Confirm_MssnFail3");
+	else
+		ShowMessageDlg(0, "Confirm_MssnFail2", "", "Confirm_MssnFail3");
+}
+
+
+//------------------------------------------------------------------------------------------
+LoadCurLevel()
+{
+    bool bSurvive = GetCurSurvMode();
+    if(!bSurvive)
+        NextMapName = GetLevelName(giCurLevCmpgn, false);
+    else
+        NextMapName = GetLevelName(giCurLevSurv, true);
+}
+
+
+//------------------------------------------------------------------------------------------
+GotoCurLevel()
+{
+    LoadCurLevel();
+    LoadNextMap( NextMapName );
+}
+
+
+//------------------------------------------------------------------------------------------
+Win(bool bInstant)
+{
+	Log2("Win("+itoa(bInstant)+"). Previous GameState = " + itoa(GameState));
+
+    //уничтожить стрелк?подсказк?
+    Destroy(ArrowHint);
+    ArrowHint = 0;
+    //kill monster generators
+    //Genocide( 908 );	//*zm2006May15
+    //
+    if( !bInstant )
+        CreateWinText();
+	//
+	if(GameState != GAME_WIN && !bInstant)
+		GameState = GAME_PREWIN;
+    //
+    iff(bInstant && GameState != GAME_WIN)	//*zm2006Mar28 - иногда, оказывается win нескольк?ра?вызывают
+    {
+   		//пр?прохождени?демы добавляем рекорд
+       	if(Z_DEMO_VER && giCurLevCmpgn == Z_DEMO_MAXLEV)
+       		AddCurrentRecord();
+	    GameState = GAME_WIN;
+    	IncLevelNumber(false);
+	    LoadCurLevel();
+    	SendCommandA( -1, EXT_ADDSKILL, RPGHERO_MONEY, CurLevelMoney, false );
+	}
+}
+
+
+//------------------------------------------------------------------------------------------
+IncRankIfNeed()
+{
+   	iff( MustAddRank() )
+       	SendCommandA( giCurArmy, EXT_ADDSKILL, RPGHERO_RANK, 1 );
+}
+
+
+//------------------------------------------------------------------------------------------
+GoFromWin()
+{
+    if( GameState == GAME_WIN || GameState == GAME_PREWIN )
+    {
+    	IncRankIfNeed();
+		//
+        SendCommandA( -1, EXT_OnLevelWin );
+        RemeberCarBlood();
+	}
+    //
+    if( 0 )//giCurLevCmpgn <= 2 )  //don't show StatScreen between 1-st and 2nd level
+    {
+        GetStatData( 0 );        LoadCurLevel();
+        LoadNextMap( NextMapName );
+    }
+    else
+    {
+        GameState = GAME_STATISTICS;
+        LoadNextMap( "statistics" );
+    }
+}
+
+
+//------------------------------------------------------------------------------------------
+InstantWin()
+{
+    HideOptionsMenu();  //чтоб?не было глюк??stwin
+    Win(true);
+    GoFromWin();
+}
+
+
+//------------------------------------------------------------------------------------------
+RestartLevel()
+{
+    if( GameState == GAME_STATISTICS && !GetSurvStandFirm(giCurLevSurv) )
+        SetLevelNumber( giCurLevCmpgn - 1, -1 );
+    //
+    LoadCurLevel();
+    LoadNextMap( NextMapName );
+}
+
+
+//------------------------------------------------------------------------------------------
+//loose current compaign
+/*Loose()
+{
+    Log2( "Loose level: reloading." );
+    GameState = GAME_LOOSE;
+    Effect( EFF_NUKE, 0xff0000 );
+    //
+    RestartLevel();
+}*/
+
+
+//------------------------------------------------------------------------------------------
+//loose current compaign (for player death)
+PlayerDeadLoose()
+{
+    SendCommandA( 0, EXT_ADDSKILL, RPGHERO_LIVES, -1 );
+    Effect( EFF_NUKE, 0xff0000 );
+}
+
+
+//------------------------------------------------------------------------------------------
+GoToMainMenu()
+{
+    LoadNextMap("gamedata\\maps\\mainmenu.map");
+}
+
+//------------------------------------------------------------------------------------------
+
+#ifndef COMMON_STATEBAR_H
+    #include "gamedata\scripts\common\common_statebar.lgc"
+#endif
+
+
+#ifndef UTIL_QUESTS_H
+    #include "gamedata\scripts\util\util_quests.lgc"
+#endif
+
+//#include "gamedata\scripts\common\common_fame.lgc"
+#include "gamedata\scripts\items.lgc"
+#include "gamedata\scripts\common\common_event.lgc"
+
+#ifndef UTIL_TELEPORT_H
+    #include "gamedata\scripts\util\util_teleport.lgc"
+#endif
+
+
+//------------------------------------------------------------------------------------------
+//установк?первоначальных параметров игрока пр?перерождении
+SetInitialGameParameters()
+{
+    //if( GetGammaIntensive(GetGamma()) > FLASH_ON_INTENSIVE )//зажечь фонари?
+    int i;
+    //
+    for( i = 0; i < NetPlCnt; i++ )
+    {
+        ClearNeededDirtyStates(NetPlArmy[i]);
+#ifndef DONT_TURN_FLASH
+        SpotLightOn( NetPlArmy[i] );
+#endif
+#ifdef DEATH_MATCH
+        SpotLightOff( NetPlArmy[i] );
+#endif
+#ifdef DONT_TURN_FLASH
+        SpotLightOff( NetPlArmy[i] );
+#endif
+    }
+
+}
+
+
+//------------------------------------------------------------------------------------------
+InitGame()
+{
+	SetPlayerControl(0, PLAYERCONTROL_NORMAL);
+	//
+	int i;
+    CommonTact();
+    InitializeConstants();
+    CalculatePerksTimes();
+	InitGammaForSecretVids();
+	//
+	SendCommand(EXT_SwitchHeroCS, false);
+
+	//обну?ем vid машинк?(вдру??кров?за?пана)
+	iff(1)
+	{
+		InitGame_ResetCarVidBlood();
+	}
+	//
+	for(i = 0; i < SF_INSTANTBUILDVIDS; i++)
+	{
+		int vid = StandFirmInstantBuild[i];
+		int val = -777;
+		//
+		if(!GetSurvStandFirm(giCurLevSurv))
+			val = SendCommand(EXT_PopPushLifeTIme, 2, vid);
+		else
+		{
+			SendCommand(EXT_PopPushLifeTIme, 1, vid, GetVidData(vid, VID_LIFETIME) );
+			val = 0;
+		}
+		if(val != -777)
+		{
+			SetVidData( vid, VID_LIFETIME, val );
+			Log2("SetSurvLifeTIme. vid =  " + itoa(vid) + ". lifetime = " + itoa(val));
+		}
+	}
+
+    //
+    SetCursor( CURSOR_ATTACK );
+    //
+    CurrentGamma     = GetGamma();
+    StartGameTime    = GetTime();
+    UserStateBar     = GetValI("StateBar", 1 );
+    StateBar = UserStateBar;
+    //
+    //search for flagman
+#ifndef NET_GAME_RUN
+    int unit;
+    for( unit = FirstUnit( U_UNIT ); unit; unit = NextUnit() )
+    {
+    	#ifndef Z_GUN_STAND
+	        if( GetVid( unit ) == 250 )
+    	    {
+        	    SetFlagman( 0, unit );
+            	RememberRespawn( unit );
+	 ToggleDebugStat();
+           break;
+    	    }
+		#else
+	        if( GetVid( unit ) == 3010 )
+    	    {
+        	    SetFlagman( 0, unit );
+	            break;
+    	    }
+		#endif
+    }
+#endif
+    //
+    SetInitialGameParameters();
+    //
+    StopMusicEx();
+    PlayMusic( MUSIC_NONE, LOOP_TYPE_ENDLESS );
+    SetScrollType( SCROLL_FLAGMAN_IN_CENTER ); //SCROLL_TO_FLAGMAN_WITH_DIRECTION
+    //
+    //if(Z_DEBUG)
+	//	SetScrollType( SCROLL_FLAGMAN_IN_CENTER );
+    //
+    Effect(EFF_SHIFT_SCALE, 100, 100, 1);
+    //CreateStateBar();
+    CreateHpFrameSprite();
+    //Effect(EFF_FADE_OUT,0);
+
+    //*zmNEW2006Mar20  - теперь сбрасывать нечего, ?? общая статистика больше не хранит?
+    // для первог?уров? сохраним параметр?игрока
+/*    if( giCurLevCmpgn == 1 && !SendCommand(EXT_GETSURVIVEMODE)
+    	|| giCurLevSurv == 0 && SendCommand(EXT_GETSURVIVEMODE) )
+    {
+	    int iCurProf = SendCommand(EXT_GetCurProf);
+    	int iMaxLevNum = SendCommand(EXT_GetMaxLevNum, iCurProf, SendCommand(EXT_GETSURVIVEMODE));
+    	//
+    	if(iMaxLevNum == 0)	//только пр?игре впервы?сбрасываем общу?статистику
+	        ResetFullRankInRegistry();
+    }*/
+
+    //*zmNEW2006Mar20
+    InitStatistics();
+	//
+    AssignNeededValues(true);
+
+    CreateStateBar();
+    //
+    if( giCurLevCmpgn == Z_FIRST_LEVEL_NUM )
+        ShowHelpScreen( true );
+    else
+        Pause(0);
+    //
+    //Log2("aaa"+itoa(giCurLevSurv));
+    if(giCurLevSurv == 0)
+        SendCommandA(0, EXT_SELECTBESTWEAPON);  //zmNEW2006Jan11
+#ifdef NET_GAME_RUN			//zmNEW2006Mar27
+	SendCommandA(-2, EXT_SELECTBESTWEAPON);
+#endif
+    //
+    SendCommandA( 0, EXT_DISABLEFLAGMANCONTROL, 0 );    //zmNEW2006Feb08
+    //
+#ifndef Z_SURVIVE		//?survive итак вызывает?, хо? можн?было только этот оставить
+    InitSurviveGame();	//для того, чтоб?сбросить DetectRange
+#endif
+	ResetFilmEffectIfNeeded(); //Zombie Shooter 2 Effect
+}
+
+
+//------------------------------------------------------------------------------------------
+GoToNextMap()
+{
+    if( GetEffectState( EFF_FADE ) > 45 || gbNoFade )
+    {
+        gbNoFade = false;
+        StartNextMap = 0;
+        //
+        if( NextMapName=="statistics" )
+        {
+        	Log2("statistics");
+            SetCursor(CURSOR_NORMAL);
+            SetScrollType(0);
+		#ifndef NET_GAME_RUN
+            if(!SendCommand(EXT_GETSURVIVEMODE))//кампан?
+	            ToggleStatScr(STT_WIN);
+			else
+            if(giCurLevSurv == SURV_LEV_GUNSTAND)//gunstand
+	            ToggleStatScr(STT_GUNSTAND);
+			else
+            if( GetSurvStandFirm(giCurLevSurv) )//standfirm
+	            ToggleStatScr(STT_STANDFIRM);
+			else
+	            ToggleStatScr(STT_CAREERWIN);	//карьер?
+            //
+		#endif
+		#ifdef NET_GAME_RUN
+			if(SendCommand(EXT_GETSURVIVEMODE))
+			{
+				//*zm2006Jul25. интересн? какого числ?буде?последне?исправлени?
+				if( !GetSurvStandFirm(giCurLevSurv) && SurviveLastLevel(giCurLevSurvReal))//карьер?
+					ToggleStatScr(STT_NET);//STT_CAREERWIN);
+				else
+					ToggleStatScr(STT_NET);
+			}
+			else
+				ToggleStatScr(STT_NET);
+		#endif
+            PlayMenuMusic();
+        }
+        else
+        if( NextMapName=="helpmenu" )
+        {
+            ToggleHelpScreen();
+            SetCursor(CURSOR_NORMAL);
+            SetScrollType(0);
+        }
+        else
+        if( NextMapName=="options" )
+        {
+            //HideAllSprites( true );
+            CreateOptionsMenu( MT_PAUSEMENU );
+            SetCursor(CURSOR_NORMAL);
+            SetScrollType(0);
+            //PlayMenuMusic();
+        }
+        else
+        if( NextMapName=="game" )
+        {
+            if( HelpScreen )
+                ToggleHelpScreen();
+            //
+            //HideAllSprites( false );
+            HideOptionsMenu();
+            Pause(0);
+            SetScrollType(SCROLL_FLAGMAN_IN_CENTER); //SCROLL_TO_FLAGMAN_WITH_DIRECTION
+            if( GameState == GAME_WIN || GameState == GAME_PREWIN )
+                CreateWinText();
+			if( GameState == GAME_MISSION_FAILED || GlobalQuestFailed )
+				CreateLooseText();
+            //PlayPrevMusic();
+            PopMenuState();
+            SetCursor(CURSOR_ATTACK);
+        }
+        else
+        {
+            //HideAllSprites( false );
+            //
+		    SetValI("StateBar",UserStateBar);
+		    SaveOptToDisk();
+
+            //Pause(0);
+            //остановить топо?но?
+            StopSFX( SND_HERO_FOOT );
+            StopMusicEx();
+            PlayMusic( MUSIC_MENU, LOOP_TYPE_ENDLESS );
+            //
+            MenuRelease();//zmnew 2005Apr28 - wit said do this to delete "loading" sprite
+            LoadCurNextMap();
+        }
+    }
+}
+
+
+//------------------------------------------------------------------------------------------
+FlagmanIsDead_PleaseMakeSomethingIfYouCan_ThankYou()
+{
+	#ifdef NET_GAME_RUN
+		return;	//?сетк?свой респав?
+	#endif
+	//
+	int Lives = SendCommand( EXT_GETSKILL, CurHeroID, RPGHERO_LIVES );
+	Log2( "Lives = " + itoa(Lives) );
+	//
+	if( Lives > 0 )
+	{
+		if( /*GetKey()==' ' && */!Flagman(0) )
+		{
+			// Перерождение игрока
+			if(GameState != GAME_PREWIN && GameState != GAME_WIN)
+				GameState = GAME_NORMAL;
+			//Destroy( MenuFind(3,9) );
+			//
+			RespawnFlagman( 0 );
+			//
+			AddInvuln( 0, 0, true );
+		}
+	}
+	else
+	{
+		if( GetSurvStandFirm(giCurLevSurv) )
+		{
+			if(giStatShownType == STT_NONE)
+			{
+				AddCurrentRecord();
+				GoFromWin();
+			}
+		}
+		else
+			GoToMainMenu();
+	}
+}
+
+
+//------------------------------------------------------------------------------------------
+LoadOptions()
+{
+	Pause( 1 );
+	//на само?деле эт?не загрузка ?просто вход ?меню
+	LoadNextMap( "options" );
+}
+
+
+//------------------------------------------------------------------------------------------
+//  Full-stream damage for flame / freeze throwers (bullet vids 1343 / 1395).
+//  The engine applies bullet damage only when a particle DIES (VID_DEATHRANGE).
+//  common_compaign.lgc stretches VID_LIFETIME of those bullets to 2200 ms, so all
+//  damage moved to the far tip and point-blank enemies became immune.
+//  While the local hero is really firing (ammo / volley changing), enemies inside
+//  the stream cone take one tick of weapon damage every FS_TICK_MS.  The original
+//  particle tip damage still applies on top; burning / freezing tint is not added.
+#define FS_TICK_MS        100
+#define FS_NEAR_DIST      120     // point-blank circle, no facing check
+#define FS_DIR_TOLERANCE  28      // 256 dirs per turn, about 40 deg half angle
+#define FS_MIN_RANGE      300
+#define FS_MAX_RANGE      1200
+#define FS_MAX_TARGETS    40
+
+static int FS_LastTick = 0;
+static int FS_PrevWpn = 0;
+static int FS_PrevAmmo = -1;
+static int FS_PrevVolley = -1;
+static int FS_Targets[ FS_MAX_TARGETS ];
+
+FlameStreamTact()
+{
+    if( IsPaused() || giMenuState != MT_NOMENU )
+        return;
+    int now = GetTime();
+    if( now - FS_LastTick < FS_TICK_MS )
+        return;
+    FS_LastTick = now;
+
+    int wpn = CurWeapon[ giCurArmy ];
+    int hero = Flagman( giCurArmy );
+    if( !wpn || !hero )
+        return;
+    int bvid = SendCommand( EXT_GETSKILL, wpn, RPGWEAPON_BULLETVID );
+    if( bvid != 1343 && bvid != 1395 )
+        return;
+
+    if( wpn != FS_PrevWpn )		// weapon switched: skip one tick, no false hit
+    {
+        FS_PrevWpn = wpn;
+        FS_PrevAmmo = -1;
+        FS_PrevVolley = -1;
+    }
+    // Flame fire interval is 20-30 ms, so real firing between two ticks always
+    // consumes ammo and/or advances the volley counter.
+    int total = SendCommand( EXT_GETSKILL, CurHeroID, RPGHERO_CURAMMOCNT );
+    int volley = SendCommand( EXT_GETSKILL, wpn, RPGWEAPON_VOLLEY );
+    bool firing = false;
+    if( FS_PrevAmmo >= 0 && total < FS_PrevAmmo )
+        firing = true;
+    if( FS_PrevVolley >= 0 && volley > 0 && volley != FS_PrevVolley )
+        firing = true;
+    FS_PrevAmmo = total;
+    FS_PrevVolley = volley;
+    if( !firing )
+        return;
+
+    int dmg = ( SendCommand( EXT_GETSKILL, wpn, RPGWEAPON_DAMAGEMIN )
+              + SendCommand( EXT_GETSKILL, wpn, RPGWEAPON_DAMAGEMAX ) ) / 2;
+    if( dmg <= 0 )
+        return;
+    int range = GetVidData( bvid, VID_SPEED ) * GetVidData( bvid, VID_LIFETIME ) / 1000;
+    if( range < FS_MIN_RANGE )
+        range = FS_MIN_RANGE;
+    if( range > FS_MAX_RANGE )
+        range = FS_MAX_RANGE;
+
+    // Collect targets first: killing inside the FirstUnit/NextUnit walk is unsafe.
+    int heroDir = GetDirection( hero );
+    int cnt = 0;
+    int u;
+    for( u = FirstUnit( U_UNIT | U_AVIA ); u; u = NextUnit() )
+    {
+        //army 3 = 友军(RELATION_FRIEND)，火焰/冰冻近程伤害绝不能打队友
+        if( cnt < FS_MAX_TARGETS && u != hero
+            && Action( u, ACT_GET_HP ) > 0
+            && Action( u, ACT_GET_ARMY ) != giCurArmy
+            && Action( u, ACT_GET_ARMY ) != 3 )
+        {
+            int dist = SizeTo( hero, GetX( u ), GetY( u ) );
+            if( dist <= range )
+            {
+                bool inCone = ( dist <= FS_NEAR_DIST );
+                if( !inCone )
+                {
+                    int dd = ( DirectionTo( hero, GetX( u ), GetY( u ) ) - heroDir ) & 255;
+                    if( dd > 128 )
+                        dd = 256 - dd;
+                    inCone = ( dd <= FS_DIR_TOLERANCE );
+                }
+                if( inCone )
+                {
+                    FS_Targets[ cnt ] = u;
+                    cnt++;
+                }
+            }
+        }
+    }
+    //冰弹近距离：这一下会打死就改为冻结；已冻住的单位不再吃近程伤害
+    //（脚本 ACT_DAMAGE 不会走 FreezeDamage 的致死转冻结，所以这里手动补上）
+    int isFreeze = ( bvid == 1395 );
+    int i;
+    for( i = 0; i < cnt; i++ )
+    {
+        int tgt = FS_Targets[ i ];
+        bool skip = false;
+        if( isFreeze )
+        {
+            if( HaveLink( tgt, SURVIVE_FREEZE_EFFECT ) || Action( tgt, ACT_HAVE_ITEM, -666 ) )
+                skip = true;
+            else if( Action( tgt, ACT_GET_HP ) - dmg <= 0 )
+            {
+                int tf = IsForFreeze( tgt );
+                if( tf == 1 )
+                {
+                    FreezeMonster( giCurArmy, tgt );
+                    skip = true;
+                }
+                else if( tf == 0 )
+                    skip = true;
+            }
+        }
+        if( !skip )
+            Action( tgt, ACT_DAMAGE, dmg, hero );
+    }
+}
+
+
+//------------------------------------------------------------------------------------------
+//  护甲负重：装备指定护甲时降低移动速度
+//  15%: Lethalg1/Lethals1/Lethalg2/plates/rejector_v2
+//  20%: G1/bayonet/BlueG2/bayonet2
+//  25%: heavy1/rejector/rejector2/rejector_v3
+static int ArmorSpdItem = -1;		//上次查询的护甲物品 id
+static int ArmorSpdPct = 0;			//该护甲对应减速百分比
+static int ArmorSpdBase = 0;		//采样到的自然移动速度上限
+static int ArmorSpdLastPct = 0;		//当前已施加的减速
+static int ArmorSpdBaseFix = 0;		//固定基准移速：裸装时采样，三档护甲统一使用
+static int ArmorSpdBaseHero = 0;	//基准所属英雄
+static int ArmorSpdNakedVid = 0;	//裸装外观 vid：穿甲时读它的速度来跟踪移速属性成长
+static int ArmorSpdNakedTable = 0;	//裸装外观的单位表速度（不含属性加成）
+static int ArmorSpdInit = 0;		//新地图第一次调用标记
+static int ArmorSpdMuteUntil = 0;	//传送/载入后的静默截止时刻：暂时不写速，避免引擎补出一段位移
+static int ArmorSpdLastTarget = 0;	//上一帧写下的目标速度
+static int ArmorSpdLastItem = -1;	//上一帧的护甲物品 id
+static int ArmorSpdLastAttr = -1;	//上一帧的移速属性值：变化时才重采自然移速基准
+static int ArmorSpdNeedSample = 0;	//属性变化后等待一次"移动中"采样
+static int ArmorSpdSampleUntil = 0;	//采样窗口截止时刻（覆盖引擎延迟重算）
+
+ArmorSpeedDebuffPct( int item )
+{
+    if( item == ArmorSpdItem )
+        return ArmorSpdPct;
+    ArmorSpdItem = item;
+    ArmorSpdPct = 0;
+    if( item )
+    {
+        if( item == SendCommandC( EXT_GetIdByName, "Armor_Lethalg1" )
+         || item == SendCommandC( EXT_GetIdByName, "Armor_Lethals1" )
+         || item == SendCommandC( EXT_GetIdByName, "Armor_Lethalg2" )
+         || item == SendCommandC( EXT_GetIdByName, "Armor_plates" )
+         || item == SendCommandC( EXT_GetIdByName, "Armor_rejector_v2" ) )
+            ArmorSpdPct = 15;
+        else if( item == SendCommandC( EXT_GetIdByName, "Armor_G1" )
+         || item == SendCommandC( EXT_GetIdByName, "Armor_bayonet" )
+         || item == SendCommandC( EXT_GetIdByName, "Armor_BlueG2" )
+         || item == SendCommandC( EXT_GetIdByName, "Armor_bayonet2" )
+         || item == SendCommandC( EXT_GetIdByName, "Armor_bayonet2_v2" ) )	//与 bayonet2 同档
+            ArmorSpdPct = 20;
+        else if( item == SendCommandC( EXT_GetIdByName, "Armor_heavy1" )
+         || item == SendCommandC( EXT_GetIdByName, "Armor_rejector" )
+         || item == SendCommandC( EXT_GetIdByName, "Armor_rejector2" )
+         || item == SendCommandC( EXT_GetIdByName, "Armor_rejector_v3" )
+         || item == SendCommandC( EXT_GetIdByName, "Armor_rejector_v4" ) || item == SendCommandC( EXT_GetIdByName, "Armor_rejector_v5" ) )
+            ArmorSpdPct = 25;
+    }
+    return ArmorSpdPct;
+}
+
+ArmorSpeedDebuffTact()
+{
+    if( IsPaused() || giMenuState != MT_NOMENU )
+        return;
+    int hero = Flagman( giCurArmy );
+    if( !hero || !IsCharacter( hero ) )
+        return;
+    //新地图刚载入：先静默一小段，等引擎完成出生/落位再改速度
+    if( !ArmorSpdInit )
+    {
+        ArmorSpdInit = 1;
+        ArmorSpdMuteUntil = GetTime() + 400;
+    }
+    //传送中或刚传送完：护甲工程的移速增益会写更高的速度，引擎在恢复控制后的
+    //第一帧会按新速度补出一个大步长，表现为角色突然瞬移一小段；这里避开这个窗口
+    if( gCurrentTeleport )
+    {
+        ArmorSpdMuteUntil = GetTime() + 400;
+        return;
+    }
+    if( GetTime() < ArmorSpdMuteUntil )
+        return;
+    //换英雄时重置固定基准（基准跨关卡保留，避免始终穿甲时采不到裸装速度）
+    if( CurHeroID != ArmorSpdBaseHero )
+    {
+        ArmorSpdBaseHero = CurHeroID;
+        ArmorSpdBaseFix = 0;
+        ArmorSpdNakedVid = 0;
+        ArmorSpdLastAttr = -1;
+        ArmorSpdNeedSample = 0;
+        ArmorSpdSampleUntil = 0;
+    }
+    //移速属性变化检测：只有属性值变化后才允许重采自然移速，
+    //避免被爆炸击退、临时加速等外部速度抬高基准并永久保留
+    int spdAttr = SendCommand( EXT_GETSKILL, CurHeroID, RPGHERO_SPEED );
+    if( spdAttr != ArmorSpdLastAttr )
+    {
+        ArmorSpdLastAttr = spdAttr;
+        ArmorSpdNeedSample = 1;
+        ArmorSpdSampleUntil = GetTime() + 1500;	//引擎可能延迟一两帧才重算
+    }
+    int sampling = 0;
+    if( ArmorSpdNeedSample || GetTime() < ArmorSpdSampleUntil )
+        sampling = 1;
+    int item = SendCommandA( giCurArmy, EXT_GETITEMID, INV_ARMOR );
+    if( item != ArmorSpdLastItem )
+    {
+        //刚脱甲：引擎速度会从 0 往自然速度爬升，这段爬升期的低速绝不能当基准，
+        //否则基准被锁死成个位数，再穿甲就成了龟速。给一个恢复后的采样窗口。
+        if( item == 0 )
+        {
+            ArmorSpdSampleUntil = GetTime() + 1500;
+        }
+        ArmorSpdLastItem = item;
+        ArmorSpdLastTarget = 0;
+    }
+    int rawPct = ArmorSpeedDebuffPct( item );
+    int pct = rawPct;
+    //护甲工程：3档护甲统一200点完全抵消减速，不进入增益
+    // pct = rawPct - perk * rawPct / 200，钳 ≥ 0
+    if( pct > 0 )
+    {
+        int perk = SendCommand( EXT_GETSKILL, CurHeroID, RPGHERO_PERK_DARKVISION );
+        int reduce = perk * rawPct / 200;
+        pct -= reduce;
+        if( pct < 0 )
+            pct = 0;
+    }
+    g_iArmorHudSpdPct = pct;	//护甲工程 HUD：记录最终移速修正
+    g_iArmorHudRawPct = rawPct;	//护甲工程 HUD：记录原始护甲减速档位
+    int cur = Action( hero, ACT_GET_SPEED );
+    //
+    //按真实输入判断是否在移动：不能用坐标变化判断——一旦残余速度推动了坐标，
+    //就会被当成“在移动”继续写速度，角色会停不下来、自己走
+    int moveInput = 0;
+    if( GetInputAction( IA_MOVE_UP ) || GetInputAction( IA_MOVE_DOWN )
+     || GetInputAction( IA_MOVE_LEFT ) || GetInputAction( IA_MOVE_RIGHT )
+     || GetInputAction( IA_MOVE_TO_COORD ) )	//鼠标右键“移动到指定点”
+        moveInput = 1;
+    else
+    {
+        int ax = GetInputAction( IA_AXIS_X );
+        int ay = GetInputAction( IA_AXIS_Y );
+        if( ax > 100 || ax < -100 || ay > 100 || ay < -100 )
+            moveInput = 1;
+    }
+    //
+    int vid = GetVid( hero );
+    int vsp = GetVidData( vid, VID_SPEED );	//单位表速度（引擎用来算自然移速）
+    //
+    //裸装：记录真实的裸装单位表速度作为统一基准，速度不做任何改动
+    if( rawPct == 0 )
+    {
+        if( vid )
+            ArmorSpdNakedVid = vid;
+        if( vsp > 0 )
+            ArmorSpdNakedTable = vsp;
+        //裸装表速下限：自然移速不会低于单位表速，爬升中的低速（如 7）不采
+        int nakedMin = ArmorSpdNakedTable;
+        if( nakedMin <= 0 )
+            nakedMin = vsp;
+        //基准已被污染（远低于裸装表速）：丢掉，否则写回时会把角色速度压死
+        if( ArmorSpdBaseFix > 0 && nakedMin > 0 && ArmorSpdBaseFix < nakedMin / 2 )
+            ArmorSpdBaseFix = 0;
+        //只在初次、脱甲恢复窗口或移速属性变化后的窗口内采样，避免击退/临时加速把基准抬高
+        if( moveInput && cur > 0 && cur > ArmorSpdBaseFix
+         && ( nakedMin <= 0 || cur >= nakedMin )
+         && ( ArmorSpdBaseFix <= 0 || sampling ) )
+        {
+            ArmorSpdBaseFix = cur;
+            ArmorSpdNeedSample = 0;
+        }
+        //脱甲恢复：只在移动输入时写回自然速度，静止时不写，避免角色被推着走
+        if( ArmorSpdLastPct != 0 && moveInput && ArmorSpdBaseFix > 0 )
+            Action( hero, ACT_SET_SPEED, ArmorSpdBaseFix );
+        ArmorSpdLastTarget = 0;
+        ArmorSpdLastPct = 0;
+        g_iArmorHudSpdPct = 0;
+        g_iArmorHudRawPct = 0;
+        return;
+    }
+    //
+    //有减速护甲：自然移速 = 裸装表速 × 属性系数；基准存"自然移速"，表速只做统一
+    int tbl = ArmorSpdNakedTable;
+    if( tbl <= 0 )
+        tbl = vsp;
+    //只把穿甲外观的表速统一成裸装表速，绝不回写裸装外观
+    if( tbl > 0 && vsp > 0 && vsp != tbl )
+    {
+        SetVidData( vid, VID_SPEED, tbl );
+        vsp = tbl;
+        cur = Action( hero, ACT_GET_SPEED );	//引擎可能已按新表速重算自然速度
+    }
+    int base = ArmorSpdBaseFix;
+    //基准曾被脱甲爬升期的低速污染（远低于裸装表速）：用裸装表速兜底，立即恢复
+    if( base > 0 && tbl > 0 && base < tbl / 2 )
+    {
+        base = tbl;
+        ArmorSpdBaseFix = base;
+    }
+    if( base <= 0 )
+    {
+        //本关第一次穿甲：cur 还未被压过，且不低于表速，才可作为自然移速基准
+        if( cur > 0 && ( tbl <= 0 || cur >= tbl ) )
+        {
+            base = cur;
+            ArmorSpdBaseFix = base;
+        }
+    }
+    if( base <= 0 )
+        base = tbl;
+    //只在移速属性变化后的窗口内采纳引擎重算值，避免击退/临时加速抬高基准
+    if( sampling && moveInput && base > 0 && cur > base + 1 )
+    {
+        base = cur;
+        ArmorSpdBaseFix = base;
+        ArmorSpdNeedSample = 0;
+    }
+    //表速已在上面统一为裸装表速；这里绝不能再把"自然移速"写回表速，否则引擎会乘属性系数放大，越走越快
+    if( base <= 0 )
+        return;
+    //
+    //pct 为正表示减速，为负表示加速（护甲工程点满后转为移速增益）
+    int target = base * ( 100 - pct ) / 100;
+    if( target < 1 )
+        target = 1;
+    //减速随时可以往下压；加速只在本函数目标值确实变高（属性成长/护甲工程减重）且正在移动时写，
+    //避免把引擎施加的减速（如植入体智力不足惩罚）强行覆盖掉
+    if( cur > target )
+    {
+        Action( hero, ACT_SET_SPEED, target );
+        ArmorSpdLastTarget = target;
+    }
+    else if( moveInput && cur < target && ( ArmorSpdLastTarget <= 0 || target > ArmorSpdLastTarget + 1 ) )
+    {
+        Action( hero, ACT_SET_SPEED, target );
+        ArmorSpdLastTarget = target;
+    }
+    ArmorSpdLastPct = pct;
+}
+
+
+//------------------------------------------------------------------------------------------
+//护甲爆裂冲击波：护甲工程 100 点后，Armor_bayonet2_v2 / Armor_rejector_v4 耐久从有到 0 的瞬间触发
+#define ASW_RADIUS		1000
+#define ASW_DAMAGE		50000
+#define ASW_MAX_TARGETS	1000
+#define ASW_FX_TIME_MS		900		//冲击波环扩散时长
+#define ASW_FX_SCALE_START	300		//起始缩放（1000=原始大小）
+#define ASW_FX_SCALE_END	9000	//结束缩放：对应约 1000 半径
+#define ASW_FX_ANIM_MS		200		//环动画重播间隔，避免淡出后看不见
+
+static int ASW_FxSprite = 0;		//唯一的冲击波环
+static int ASW_FxStart = 0;			//扩散开始时刻
+static int ASW_FxAnimTime = 0;		//上次重播动画的时刻
+
+static int ASW_PrevArmor = 0;
+static int ASW_PrevHp = -1;
+static bool ASW_BurstUsed = false;		//本关是否已经触发过（禁止换甲连发）
+static bool ASW_Armed = true;			//当前护甲是否允许触发
+static bool ASW_SawBelowFull = false;	//换甲后是否见过不满（用于区分“真正回满”）
+static int ASW_Targets[ ASW_MAX_TARGETS ];
+
+//销毁冲击波环
+ArmorShockwaveFxDestroy()
+{
+	if( ASW_FxSprite )
+		Destroy( ASW_FxSprite );
+	ASW_FxSprite = 0;
+}
+
+ArmorBreakShockwave( int dmg )
+{
+	int hero = Flagman( giCurArmy );
+	if( !hero || !IsCharacter( hero ) )
+		return;
+	int cnt = 0;
+	int u;
+	for( u = FirstUnit( U_UNIT | U_AVIA ); u; u = NextUnit() )
+	{
+		if( cnt < ASW_MAX_TARGETS
+		 && u != hero
+		 && Action( u, ACT_GET_HP ) > 0
+		 && Action( u, ACT_GET_ARMY ) != giCurArmy
+		 && Action( u, ACT_GET_ARMY ) != 3
+		 && SizeTo( hero, GetX( u ), GetY( u ) ) <= ASW_RADIUS )
+		{
+			ASW_Targets[ cnt ] = u;
+			cnt++;
+		}
+	}
+	int i;
+	for( i = 0; i < cnt; i++ )
+		Action( ASW_Targets[ i ], ACT_DAMAGE, dmg, hero );
+	//视觉：单个冲击波环从中心缓慢向外扩散，约 1000 半径时消失
+	ArmorShockwaveFxDestroy();
+	ASW_FxSprite = CreateSprite( 1378, GetX( hero ), GetY( hero ), GetZ( hero ) + 2, 0 );
+	if( ASW_FxSprite )
+	{
+		Action( ASW_FxSprite, ACT_SET_SCALE, ASW_FX_SCALE_START, ASW_FX_SCALE_START, 1000 );
+		ASW_FxStart = GetTime();
+		ASW_FxAnimTime = ASW_FxStart;
+	}
+	EarthQuake( 300 );	//震屏（与离子炮爆炸一致）
+	PlaySFX( 236 );		//Energy_ioncannon_v3 开火音
+}
+
+//冲击波环逐帧放大，到时长后销毁
+ArmorShockwaveFxTact()
+{
+	if( !ASW_FxSprite )
+		return;
+	int now = GetTime();
+	int elapsed = now - ASW_FxStart;
+	if( elapsed >= ASW_FX_TIME_MS || elapsed < 0 )
+	{
+		ArmorShockwaveFxDestroy();
+		return;
+	}
+	int s = ASW_FX_SCALE_START + ( ASW_FX_SCALE_END - ASW_FX_SCALE_START ) * elapsed / ASW_FX_TIME_MS;
+	Action( ASW_FxSprite, ACT_SET_SCALE, s, s, 1000 );
+	//环动画很短，定时重播以保持可见
+	if( now - ASW_FxAnimTime >= ASW_FX_ANIM_MS )
+	{
+		Action( ASW_FxSprite, ACT_CHANGE_ANIMATION, ANI_STAND );
+		ASW_FxAnimTime = now;
+	}
+}
+
+//护甲耐久归零检测（独立于状态栏的破甲护罩检测）
+//仅 Armor_bayonet2_v2 / Armor_rejector_v4 可触发；触发过后，换上的同类护甲必须真正回满一次才能再次触发
+ArmorBreakShockwaveTact()
+{
+	g_iArmorHudBurstArmor = 0;
+	g_iArmorHudBurstReady = 0;
+	if( IsPaused() || giMenuState != MT_NOMENU )
+		return;
+	int armor = SendCommandA( -1, EXT_GETARMORID );
+	if( !armor )
+	{
+		ASW_PrevArmor = 0;
+		ASW_PrevHp = -1;
+		return;
+	}
+	int hp = SendCommand( EXT_GETSKILL, armor, RPGARMOR_HP );
+	//换甲：记录新护甲状态。触发过爆裂后，新换上的护甲一律先锁住
+	if( armor != ASW_PrevArmor )
+	{
+		ASW_PrevArmor = armor;
+		ASW_PrevHp = hp;
+		ASW_SawBelowFull = ( hp < RPG_BASE_HP );
+		ASW_Armed = !ASW_BurstUsed;
+		return;
+	}
+	//观察到“不满 → 回满”：重新允许触发（自然恢复和 G 键修复都算）
+	if( hp >= RPG_BASE_HP )
+	{
+		if( ASW_SawBelowFull )
+			ASW_Armed = true;
+	}
+	else
+		ASW_SawBelowFull = true;
+	//
+	//护甲工程 HUD：记录爆裂护甲与就绪状态
+	int item = SendCommandA( giCurArmy, EXT_GETITEMID, INV_ARMOR );
+	int perk = SendCommand( EXT_GETSKILL, CurHeroID, RPGHERO_PERK_DARKVISION );
+	if( item && ( item == SendCommandC( EXT_GetIdByName, "Armor_bayonet2_v2" )
+	           || item == SendCommandC( EXT_GetIdByName, "Armor_rejector_v4" ) || item == SendCommandC( EXT_GetIdByName, "Armor_rejector_v5" ) ) )
+	{
+		g_iArmorHudBurstArmor = 1;
+		if( perk < 100 )
+			g_iArmorHudBurstReady = 2;	//天赋未激活：不可用
+		else if( hp > 0 && ASW_Armed )
+			g_iArmorHudBurstReady = 1;	//就绪
+		//其余为 0：等待
+	}
+	//
+	if( ASW_PrevHp > 0 && hp <= 0 && ASW_Armed && g_iArmorHudBurstArmor && perk >= 100 )	//护甲工程 100 点激活
+	{
+			int dmg = ASW_DAMAGE;
+			if( item == SendCommandC( EXT_GetIdByName, "Armor_bayonet2_v2" ) )
+				dmg = 60000;
+			else if( item == SendCommandC( EXT_GetIdByName, "Armor_rejector_v4" ) )
+				dmg = 90000;
+			else if( item == SendCommandC( EXT_GetIdByName, "Armor_rejector_v5" ) )
+				dmg = 120000;
+			ArmorBreakShockwave( dmg );
+			ASW_Armed = false;
+			ASW_BurstUsed = true;
+		}
+	ASW_PrevHp = hp;
+}
+
+
+
+
+
+
+
+
+//------------------------------------------------------------------------------------------
+
+
+//------------------------------------------------------------------------------------------
+
+//------------------------------------------------------------------------------------------
+GameTact()
+{
+    int i;
+    InvulnTact();
+    AfterRespawnTact();
+    //
+
+    CommonTact();
+    MonsterBarTact();
+    DamageNumberTact();
+    FlameStreamTact();
+    ArmorSpeedDebuffTact();
+    ArmorBreakShockwaveTact();	//护甲耐久归零：爆裂冲击波
+    //护甲破损防御与嗜血屠夫抗性：不依赖状态栏是否显示
+    int damArmor = SendCommandA( -1, EXT_GETARMORID );
+    int damArmorHp = 0;
+    if( damArmor )
+        damArmorHp = SendCommand( EXT_GETSKILL, damArmor, RPGARMOR_HP );
+    UpdateBrokenArmorDefence( damArmor, damArmorHp );
+    ArmorShockwaveFxTact();		//冲击波环扩散
+    CheatsTact();
+    //军火商人：按 G 打开商店
+    if( ShopFixTact() )
+        return;
+    CtrlStatusMsg();
+    DelTipIfNeed();
+    //
+    int menu, link;
+    //
+    if( StartNextMap )
+    {
+        GoToNextMap();
+#ifndef NET_GAME_RUN
+        return;
+#endif
+    }
+
+    //
+    if( OneTimeInSecond() )
+        MusicTact();
+    //
+    if( GetInputAction(IA_SHOW_LOG) && (GameState == GAME_NORMAL || GameState == GAME_PREWIN ) )
+    {
+        if( giMenuState == MT_LOGSMENU )
+            gbHideOptionsMenu = true;
+        else
+            CreateOptionsMenu( MT_LOGSMENU );
+        
+    }
+    //
+    StatScreenTact();
+    if( GameState == GAME_STATISTICS )
+        return;
+	//zmNEW2005Jul03
+	if(giStatShownType == STT_WIN && SendCommand(EXT_GETSURVIVEMODE))
+	{
+		return;
+	}
+
+	//
+	bool bMenuPause = false;	//ненаст?щая пауз?для сетк?
+    //
+    if( giMenuState != MT_NOMENU )
+    {
+        TactOptionsMenu();
+        //MusicTact();
+        InventoryTact();
+        CharScreenTact();
+        ControlShop();
+		if(gbMsgDlg && (giMsgDlgType == MD_RESTART || giMsgDlgType == MD_MAINMENU))
+			MessageDlgTact();
+        //
+        int btn = MenuLClick();
+        if( btn && MenuNVidUnderCursor() == 705 )
+        {
+            if( btn == MenuFindNamed( "GOTO_MAINMENU" ) )
+                ShowMessageDlg(MD_MAINMENU, "Confirm_MainMenu");
+            else if( btn == MenuFindNamed( "MT_RESTART" ) )
+            	ShowMessageDlg(MD_RESTART, "Confirm_Restart2", "Confirm_Restart1", "");
+                
+        }
+        if( MustHideOptionsMenu() )
+            LoadNextMap("game");
+        //
+	#ifndef NET_GAME_RUN
+		return 1;
+	#else
+		bMenuPause = true;
+	#endif
+    }
+
+    //
+if(!bMenuPause )
+    if( HelpScreenTact() )
+    {
+        if( !HelpScreen )
+            LoadNextMap( "helpmenu" );
+        else
+        {
+            LoadNextMap( "game" );
+            RemoveInputAction(IA_ATTACK_COORD);// чтоб?не было выстрела пр?выходе из меню
+            RemoveInputAction(IA_MOVE_TO_COORD);
+		#ifndef NET_GAME_RUN
+			return 1;
+		#else
+			bMenuPause = true;
+		#endif
+        }
+    }
+    if( HelpScreen )
+    {
+	#ifndef NET_GAME_RUN
+		return 1;
+	#else
+		bMenuPause = true;
+	#endif
+    }
+    //
+    if( GameState == GAME_WIN || GameState == GAME_PREWIN )
+    {
+        if( GetKey()==' '
+#ifndef NET_GAME_RUN
+			&& ( !Flagman(0) || !IsCarVid( GetVid(Flagman(0)) ) ) //если не ?машине
+#endif
+        	&& !gbRadioDlg )//*zm2006Mar14 - чтоб?во время радиодиалога не переходило
+        {
+        	if(GameState == GAME_PREWIN)
+        		Win(true);
+            GoFromWin();
+		}
+    }
+    else
+    if( GameState == GAME_MISSION_FAILED || GlobalQuestFailed )
+    {
+        iff( true )
+        {
+            Log2( "Loose level.." );
+            if ( GetEffectState(EFF_NUKE) < 0 )
+                Effect( EFF_NUKE, 0xff0000 );
+        }
+        //
+        static int siLooseTime = 0;
+        if( GetTime() - siLooseTime > 3000 )
+        {
+            iff( true )
+            {
+                CreateLooseText();
+                SendCommand( EXT_SETALLQUESTSUNACTUAL );
+                siLooseTime = GetTime();
+            }
+            if(gbMsgDlg)
+            {
+                int Yes = MessageDlgTact();
+                if(Yes)
+                    RestartLevel();
+            }
+            else    //'No' pressed
+            {
+                GoToMainMenu();
+            }
+            // restart game
+            //if( GetKey()==' ' )
+            //    Loose();
+        }
+    }
+    //
+    if( giMapType == MAP_TYPE_LEVEL )
+    {
+        GrenadeShakeTact();
+        NukeZoneUpdateTact();
+    }
+    //
+    if( StartEarthQuake )
+    {
+        if( (GetTime()-StartEarthQuake) > DelayEarthQuake || StartEarthQuake > GetTime() )
+        {
+            //остановить землет?сени?
+            StartEarthQuake = 0;
+            SetEnvironment(ENV_EARTHQUAKE+ENV_STOP);
+        }
+    }
+
+    //
+    if( giMapType == MAP_TYPE_LEVELSHOP )
+    {
+        ControlShop();
+        //MusicTact();
+    }
+    else
+    {
+        //Log2("aaaa " + itoa(giCurArmy) + "sdssd"+itoa(Flagman( giCurArmy )));
+        bool bCanProcessEscape = true;
+if(!bMenuPause )
+        if( GameState == GAME_MISSION_FAILED || GlobalQuestFailed )
+        	bCanProcessEscape = false;
+		else
+			bCanProcessEscape = InventoryTact();
+        bool bCanProcessEscape2 = true;
+if(!bMenuPause )
+        bCanProcessEscape2 = CharScreenTact();
+if(bMenuPause || g_bGSShown)
+	bCanProcessEscape2 = false;
+
+        //
+        WeatherTact();
+        LightTactMain();
+        HpFrameSpriteTact();
+        CarTact();
+        ReducingTact();
+#ifndef Z_SURVIVE
+    QuestsTact();
+#endif
+        RadioTalkTact();
+        //MusicTact();
+        DebugStatOutput();
+#ifndef NET_GAME_RUN
+        TeleportTact();
+        if ( Flagman(0) )
+        {
+            // рождение маркер?движен?
+            static int old_marker = 0;
+            static int flag = 0;
+            if ( GetInputAction(IA_MOVE_TO_COORD) )
+                flag = 1;
+            if ( flag && !GetInputAction(IA_MOVE_TO_COORD) )
+            {
+                flag = 0;
+                Genocide(80);
+//                Destroy(old_marker);
+                old_marker = CreateSprite(80, GetInputAction(IA_MOUSE_X), GetInputAction(IA_MOUSE_Y) + 2000, 2000);
+            }
+            if ( old_marker && Action(Flagman(0), ACT_GET_COMMAND) != COM_MOVE )
+            {
+                Genocide(80);
+//                Destroy(old_marker);
+                old_marker = 0;
+            }
+            // затычк?для бага внезапно?смен?координа?игроко?
+            static int prev_flagman = 0, prev_x = 0, prev_y = 0;
+            if ( !FlagmanChangeCoor && !gCurrentTeleport && Flagman(0) == prev_flagman && SizeTo(Flagman(0), prev_x, prev_y) > 200 
+			&& !IsCar(Flagman(0)))
+            {// ба?
+                Log("ERROR::Flagman coor error");
+                Action(Flagman(0), ACT_CHANGE_COOR, prev_x, prev_y, GetZ(Flagman(0)));
+            }
+            prev_flagman = Flagman(0); prev_x = GetX(Flagman(0)); prev_y = GetY(Flagman(0)); FlagmanChangeCoor = 0;
+        }
+#endif
+        FlyingItemTact();
+        MedkitsTact();
+        //
+        //zmHINT: добавляя новы?такт подума? вдру?он должен работать ещ???опция?
+        //
+        int pp;
+        for( pp = 0; pp < NetPlCnt; pp++ )
+        {
+			EquipsTact( NetPlArmy[pp] );
+            if( Flagman( NetPlArmy[pp] ) )
+            {
+                PerksTact( NetPlArmy[pp] );
+                LightTact( NetPlArmy[pp] );
+                ControlExpTact( NetPlArmy[pp] );
+            }
+        }
+
+        //on tab
+        if( GetKey() == 9 )
+        {
+            UserStateBar^=1;
+            ToggleStateBar();
+        }
+
+
+        //
+        DrawStateBar( Hero_IsDirty[ giCurArmy ] );
+        DrawAimHud();
+        EagleHudTextTact();
+        JntsHudTextTact();
+        HjhfHudTextTact();
+        HxlqHudTextTact();
+        JybHudTextTact();
+        YbsHudTextTact();
+        JsrHudTextTact();
+        SxtHudTextTact();
+        HjgcHudTextTact();
+        QxzHudTextTact();
+        //
+        if( GetKey() == VK_ESCAPE && bCanProcessEscape && bCanProcessEscape2 )
+        {
+        	LoadOptions();
+        }
+        #ifdef Z_GUN_STAND
+        else
+        {
+	        if(GetInputAction(IA_SHOW_INVENTORY))
+    	    	LoadOptions();
+		}
+		#endif
+    }
+
+    //
+#ifndef NET_GAME_RUN
+    if( !Flagman( 0 ) )
+    {
+    	if(GameState == GAME_PREWIN || GameState == GAME_WIN)
+    	{
+    		if(SendCommand( EXT_GETSKILL, CurHeroID, RPGHERO_LIVES ) <= 1)
+    		{
+		       	if(GameState == GAME_PREWIN)
+    		   		Win(true);
+				GoFromWin();
+    		}
+    		else
+    		{
+    			PlayerDeadLoose();
+				FlagmanIsDead_PleaseMakeSomethingIfYouCan_ThankYou();
+			}
+		}
+		else
+		if( GameState != GAME_PLAYER_DEAD && GameState != GAME_STATISTICS 
+		    && GameState != GAME_PREWIN && GameState != GAME_WIN)
+		{
+			PlayerDeadLoose();
+			GameState = GAME_PLAYER_DEAD;
+			FlagmanIsDead_PleaseMakeSomethingIfYouCan_ThankYou();
+		}
+    }
+#endif
+
+    return 0;
+}
+
+
+#ifdef NET_GAME_RUN
+    #ifndef COMMON_NETWORK_H
+        #include "gamedata\scripts\common\common_network.lgc"
+    #endif
+#endif
+
