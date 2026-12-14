@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.14.1431",
+  "version": "2026.12.14.1432",
   "base": "Gamedata",
   "files": [
     {
@@ -11,6 +11,11 @@
       "path": "maps/compaign/Level_07.map",
       "md5": "ebdafaa3b596e4009f93f53b5e6c50b6",
       "url": "https://raw.githubusercontent.com/FiolinaGermi/1106EXSP/new/main/Gamedata/maps/compaign/Level_07.map"
+    },
+    {
+      "path": "scripts/common/common.lgc",
+      "md5": "68510da91b8c4fe9d9e22291974fa099",
+      "url": "https://raw.githubusercontent.com/FiolinaGermi/1106EXSP/new/main/Gamedata/scripts/common/common.lgc"
     },
     {
       "path": "scripts/common/1",
