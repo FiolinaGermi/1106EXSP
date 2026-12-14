@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.14.1623",
+  "version": "2026.12.14.1625",
   "base": "Gamedata",
   "files": [
     {
@@ -14,7 +14,7 @@
     },
     {
       "path": "db/weapon.db",
-      "md5": "6149f7add1a27329931fd4a8513791ab",
+      "md5": "bfcabbbc9c20af2d0ca10c01e11fd9f1",
       "url": "https://raw.githubusercontent.com/FiolinaGermi/1106EXSP/new/main/Gamedata/db/weapon.db"
     },
     {
