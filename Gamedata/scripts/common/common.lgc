@@ -268,8 +268,10 @@ NukeZoneUpdateTact()
 		return;
 	g_LastNukeTick = now;
 
-	// 2. 持续伤害：只检查 HP>0 + Army 排除自己和友军（之前 U_UNIT/Army 过滤有 bug！）
-	int heroArmy = Action( Flagman( -1 ), ACT_GET_ARMY );
+	// 2. 持续伤害：只打敌方
+	//    旧条件 army != Flagman(-1) && army != 3 会误伤未乘坐的友方载具（army==2，如 3000/3100/3629/3630/1200）
+	//    改用 giCurArmy 并排除 2(中立/停放载具) / 3(友军) / 4(被催眠单位)
+	int heroArmy = giCurArmy;
 	int s = FirstSprite();
 	while( s )
 	{
@@ -277,7 +279,7 @@ NukeZoneUpdateTact()
 		if( svid > 0 && Action( s, ACT_GET_HP ) > 0 )
 		{
 			int army = Action( s, ACT_GET_ARMY );
-			if( army != heroArmy && army != 3 )
+			if( army != heroArmy && army != 2 && army != 3 && army != 4 )
 			{
 				int mx = GetX( s );
 				int my = GetY( s );
