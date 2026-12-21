@@ -1,21 +1,16 @@
 {
-  "version": "2026.12.15.0749",
+  "version": "2026.12.21.1111",
   "base": "Gamedata",
   "files": [
     {
-      "path": "text/Weapon.txt",
-      "md5": "d70e39aa1181906b9892f0b5271adb16",
-      "url": "https://raw.githubusercontent.com/FiolinaGermi/1106EXSP/new/main/Gamedata/text/Weapon.txt"
+      "path": "scripts/common/common.lgc",
+      "md5": "68510da91b8c4fe9d9e22291974fa099",
+      "url": "https://raw.githubusercontent.com/FiolinaGermi/1106EXSP/new/main/Gamedata/scripts/common/common.lgc"
     },
     {
-      "path": "db/ObjectsExtended.db",
-      "md5": "a3f223a0e2cfe6148250ee0cda1f2395",
-      "url": "https://raw.githubusercontent.com/FiolinaGermi/1106EXSP/new/main/Gamedata/db/ObjectsExtended.db"
-    },
-    {
-      "path": "db/weapon.db",
-      "md5": "bfcabbbc9c20af2d0ca10c01e11fd9f1",
-      "url": "https://raw.githubusercontent.com/FiolinaGermi/1106EXSP/new/main/Gamedata/db/weapon.db"
+      "path": "maps/compaign/Level_13.map",
+      "md5": "360d93ffe1125c70ec57ecbaf06fc8c2",
+      "url": "https://raw.githubusercontent.com/FiolinaGermi/1106EXSP/new/main/Gamedata/maps/compaign/Level_13.map"
     },
     {
       "path": "maps/compaign/Level_08.map",
@@ -33,14 +28,19 @@
       "url": "https://raw.githubusercontent.com/FiolinaGermi/1106EXSP/new/main/Gamedata/maps/compaign/Level_07.map"
     },
     {
-      "path": "maps/compaign/Level_13.map",
-      "md5": "360d93ffe1125c70ec57ecbaf06fc8c2",
-      "url": "https://raw.githubusercontent.com/FiolinaGermi/1106EXSP/new/main/Gamedata/maps/compaign/Level_13.map"
+      "path": "text/Weapon.txt",
+      "md5": "d70e39aa1181906b9892f0b5271adb16",
+      "url": "https://raw.githubusercontent.com/FiolinaGermi/1106EXSP/new/main/Gamedata/text/Weapon.txt"
     },
     {
-      "path": "scripts/common/common.lgc",
-      "md5": "68510da91b8c4fe9d9e22291974fa099",
-      "url": "https://raw.githubusercontent.com/FiolinaGermi/1106EXSP/new/main/Gamedata/scripts/common/common.lgc"
+      "path": "db/weapon.db",
+      "md5": "fa4303537190c65ab0dcfe916273a8f3",
+      "url": "https://raw.githubusercontent.com/FiolinaGermi/1106EXSP/new/main/Gamedata/db/weapon.db"
+    },
+    {
+      "path": "db/ObjectsExtended.db",
+      "md5": "3447be0ef0d787c68589c105fd73acda",
+      "url": "https://raw.githubusercontent.com/FiolinaGermi/1106EXSP/new/main/Gamedata/db/ObjectsExtended.db"
     }
   ]
 }
