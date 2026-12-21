@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.21.1112",
+  "version": "2026.12.21.1114",
   "base": "Gamedata",
   "files": [
     {
@@ -11,6 +11,11 @@
       "path": "models/as2/jhsr.vid",
       "md5": "c4553154d159d7d68fd3b4c14aa51c3b",
       "url": "https://raw.githubusercontent.com/FiolinaGermi/1106EXSP/new/main/Gamedata/models/as2/jhsr.vid"
+    },
+    {
+      "path": "scripts/util/util_shop.lgc",
+      "md5": "95507f4cff6f346940eebaf5fe7f651a",
+      "url": "https://raw.githubusercontent.com/FiolinaGermi/1106EXSP/new/main/Gamedata/scripts/util/util_shop.lgc"
     },
     {
       "path": "scripts/common/common.lgc",
@@ -44,7 +49,7 @@
     },
     {
       "path": "text/Weapon.txt",
-      "md5": "d70e39aa1181906b9892f0b5271adb16",
+      "md5": "2344b5a216bde598afa477ceaba5e95d",
       "url": "https://raw.githubusercontent.com/FiolinaGermi/1106EXSP/new/main/Gamedata/text/Weapon.txt"
     },
     {
