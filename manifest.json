@@ -14,8 +14,13 @@
     },
     {
       "path": "scripts/common/common.lgc",
-      "md5": "68510da91b8c4fe9d9e22291974fa099",
+      "md5": "8cc6362dd7cce709a914d34fbeef621e",
       "url": "https://raw.githubusercontent.com/FiolinaGermi/1106EXSP/new/main/Gamedata/scripts/common/common.lgc"
+    },
+    {
+      "path": "scripts/common/common_statebar.lgc",
+      "md5": "f2d96270bf447471b0ac37a300d98f59",
+      "url": "https://raw.githubusercontent.com/FiolinaGermi/1106EXSP/new/main/Gamedata/scripts/common/common_statebar.lgc"
     },
     {
       "path": "maps/compaign/Level_13.map",
